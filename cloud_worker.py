@@ -353,16 +353,22 @@ if os.path.isfile(_ckpt_db_src):
     shutil.copy2(_ckpt_db_src, db.DB_PATH)
     _ckpt_vdir = os.path.join(os.getcwd(), 'checkpoint_restore', 'videos')
     for _vr in db.videos():
-        _vfd = _vr.get('folder') or ''
+        _vfd_orig = _vr.get('folder') or ''
         _src_vf = os.path.join(_ckpt_vdir, _vr['id'])
-        if _vfd and os.path.isdir(_src_vf):
-            os.makedirs(_vfd, exist_ok=True)
+        _vfd = os.path.join(out_dir, _vr['id']) if (not _vfd_orig or not _vfd_orig.startswith(os.getcwd())) else _vfd_orig
+        os.makedirs(_vfd, exist_ok=True)
+        if os.path.isdir(_src_vf):
             for _rt_d, _, _fs_l in os.walk(_src_vf):
                 _rel_d = os.path.relpath(_rt_d, _src_vf)
                 _dst_d = _vfd if _rel_d == '.' else os.path.join(_vfd, _rel_d)
                 os.makedirs(_dst_d, exist_ok=True)
                 for _fn in _fs_l:
                     shutil.copy2(os.path.join(_rt_d, _fn), os.path.join(_dst_d, _fn))
+        _v_opts_r = dict(_vr.get('options') or {})
+        _v_opts_r['cloudMode'] = False
+        _v_opts_r['saveToDrive'] = True
+        _v_opts_r['cleanLocalAfterDrive'] = False
+        db.update_video(_vr['id'], folder=_vfd, options=json.dumps(_v_opts_r), error=None, wait_until=0, paused=0)
     bid = (db.videos()[0].get('batch_id') if db.videos() else None)
     print('[AVS-CLOUD] Resumed batch from checkpoint:', bid, flush=True)
 else:
@@ -436,8 +442,8 @@ def _drive_cloud_steps():
                     c_rst = sqlite3.connect(db.DB_PATH)
                     c_rst.execute("UPDATE google_accounts SET credits = 0, plan = 'Free plan' WHERE rest_until > ? OR state NOT IN ('ok', 'out')", (time.time(),))
                     rdy_cnt = (c_rst.execute("SELECT count(*) FROM google_accounts WHERE state = 'ok' AND rest_until <= ?", (time.time(),)).fetchone() or [0])[0]
-                    if rdy_cnt < 4:
-                        c_rst.execute("UPDATE google_accounts SET state = 'ok', rest_until = 0 WHERE state != 'out'")
+                    if rdy_cnt < 4 or (step_idx == 5 and any(k in err_low for k in ('image limit', 'no google account', 'cast pictures', 'signed out'))):
+                        c_rst.execute("UPDATE google_accounts SET state = 'ok', rest_until = 0, credits = 1050 WHERE length(cookie) > 20 AND lower(email) != 'sk0343050@gmail.com' AND lower(note) NOT LIKE '%signed out%'")
                     row_rt = c_rst.execute("SELECT MIN(rest_until) FROM agy_accounts WHERE state = 'limit' AND rest_until > ?", (time.time(),)).fetchone()
                     if row_rt and row_rt[0]:
                         agy_reset_ts = float(row_rt[0])
@@ -481,7 +487,7 @@ def _drive_cloud_steps():
                     except Exception:
                         pass
                     continue
-                retry_sleep = 18 if step_idx == 3 else 5
+                retry_sleep = 18 if step_idx == 3 else (25 if step_idx == 5 else 5)
                 print(f'[AVS-CLOUD] Step {step_idx+1}/8 state={st_after} err={vf_after.get("error")} note={vf_after.get("note")} -> retrying in {retry_sleep}s...', flush=True)
                 time.sleep(retry_sleep)
             else:
