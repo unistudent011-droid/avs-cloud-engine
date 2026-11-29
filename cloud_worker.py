@@ -390,6 +390,47 @@ _last_gh_step_sig = ['']
 import threading as _th
 _HANDOFF_EVENT = _th.Event()
 
+_INITIAL_OK_GOOGLE_IDS = []
+try:
+    _c_init_g = sqlite3.connect(db.DB_PATH)
+    _INITIAL_OK_GOOGLE_IDS = [
+        r[0] for r in _c_init_g.execute(
+            "SELECT id FROM google_accounts WHERE state = 'ok' AND length(cookie) > 20 AND lower(COALESCE(email,'')) != 'sk0343050@gmail.com'"
+        ).fetchall()
+    ]
+    _c_init_g.close()
+    print(f'[AVS-CLOUD] Recorded {len(_INITIAL_OK_GOOGLE_IDS)} initial healthy Google accounts', flush=True)
+except Exception:
+    pass
+
+def _cloud_reset_google_accounts():
+    try:
+        c_rst = sqlite3.connect(db.DB_PATH)
+        if _INITIAL_OK_GOOGLE_IDS:
+            ph = ','.join(['?'] * len(_INITIAL_OK_GOOGLE_IDS))
+            c_rst.execute(
+                f"UPDATE google_accounts SET state = 'ok', rest_until = 0, today = 0, credits = 1050, note = 'Ready' WHERE id IN ({ph})",
+                _INITIAL_OK_GOOGLE_IDS,
+            )
+        else:
+            c_rst.execute(
+                "UPDATE google_accounts SET state = 'ok', rest_until = 0, today = 0, credits = 1050, note = 'Ready' "
+                "WHERE length(cookie) > 20 AND lower(COALESCE(email,'')) != 'sk0343050@gmail.com' "
+                "AND lower(COALESCE(note,'')) NOT LIKE '%reconnect%' AND lower(COALESCE(note,'')) NOT LIKE '%sign in again%'"
+            )
+        c_rst.commit()
+        c_rst.close()
+    except Exception:
+        pass
+    try:
+        import app.google as _ggm
+        for _dname in ('_next_try_at', '_next_renew_try_at', '_last_recovered_at'):
+            _dobj = getattr(_ggm, _dname, None)
+            if isinstance(_dobj, dict):
+                _dobj.clear()
+    except Exception:
+        pass
+
 def _drive_cloud_steps():
     vids_to_run = sorted([v for v in db.videos() if not bid or v.get('batch_id') == bid], key=lambda x: x.get('pos') or 0)
     for v_item in vids_to_run:
@@ -399,12 +440,21 @@ def _drive_cloud_steps():
         for step_idx in range(8):
             if _HANDOFF_EVENT.is_set():
                 return
+            if step_idx == 5:
+                try:
+                    _c_chk = sqlite3.connect(db.DB_PATH)
+                    _rdy_pre = (_c_chk.execute("SELECT count(*) FROM google_accounts WHERE state = 'ok' AND rest_until <= ?", (time.time(),)).fetchone() or [0])[0]
+                    _c_chk.close()
+                    if _rdy_pre < 4:
+                        _cloud_reset_google_accounts()
+                except Exception:
+                    pass
             if step_idx == 3 and int(srv_num or 1) > 1:
                 stagger_s = ((int(srv_num or 1) - 1) % 10) * 6.0
                 if stagger_s > 0:
                     print(f'[AVS-CLOUD] Server #{srv_num} staggering Voice step by {stagger_s:.0f}s for smooth FameSpeak queue...', flush=True)
                     time.sleep(stagger_s)
-            max_step_tries = 15 if step_idx == 3 else 8
+            max_step_tries = 15 if step_idx == 3 else (12 if step_idx == 5 else 8)
             for attempt in range(max_step_tries):
                 vf = db.video(vid) or {}
                 st = str(vf.get('steps') or 'EEEEEEEE')
@@ -442,8 +492,8 @@ def _drive_cloud_steps():
                     c_rst = sqlite3.connect(db.DB_PATH)
                     c_rst.execute("UPDATE google_accounts SET credits = 0, plan = 'Free plan' WHERE rest_until > ? OR state NOT IN ('ok', 'out')", (time.time(),))
                     rdy_cnt = (c_rst.execute("SELECT count(*) FROM google_accounts WHERE state = 'ok' AND rest_until <= ?", (time.time(),)).fetchone() or [0])[0]
-                    if rdy_cnt < 4 or (step_idx == 5 and any(k in err_low for k in ('image limit', 'no google account', 'cast pictures', 'signed out'))):
-                        c_rst.execute("UPDATE google_accounts SET state = 'ok', rest_until = 0, credits = 1050 WHERE length(cookie) > 20 AND lower(email) != 'sk0343050@gmail.com' AND lower(note) NOT LIKE '%signed out%'")
+                    if rdy_cnt < 4 or (step_idx == 5 and any(k in err_low for k in ('image limit', 'no google account', 'cast pictures', 'signed out', 'ai pictures', 'credits'))):
+                        _cloud_reset_google_accounts()
                     row_rt = c_rst.execute("SELECT MIN(rest_until) FROM agy_accounts WHERE state = 'limit' AND rest_until > ?", (time.time(),)).fetchone()
                     if row_rt and row_rt[0]:
                         agy_reset_ts = float(row_rt[0])
