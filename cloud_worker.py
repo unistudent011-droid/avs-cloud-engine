@@ -233,8 +233,11 @@ def main():
         print("[AVS-CLOUD] Extracting state.zip from checked-out GitHub repository...", flush=True)
         shutil.copy(local_repo_st, st_zip)
 
-    with zipfile.ZipFile(st_zip, "r") as szf:
-        szf.extractall(app_data)
+    if os.path.isfile(st_zip) and os.path.getsize(st_zip) > 100:
+        with zipfile.ZipFile(st_zip, "r") as szf:
+            szf.extractall(app_data)
+    elif not job.get("checkpoint_file_id"):
+        raise FileNotFoundError(f"Missing state.zip: {st_zip}")
 
     ckpt_dir = os.path.join(work, "checkpoint_restore")
     if job.get("checkpoint_file_id"):
@@ -686,7 +689,7 @@ while True:
                 print(f'[AVS-CLOUD] Google Drive upload complete for {vid}: ok={bool(up_info)}', flush=True)
                 if not up_info:
                     all_finished = False
-        elif _worker_th.is_alive():
+        elif _worker_th.is_alive() or (_HANDOFF_EVENT.is_set() and (len(steps_s) != 8 or any(c != 'D' for c in steps_s))):
             all_finished = False
 
         has_up = bool(done_marker and os.path.isfile(done_marker))
