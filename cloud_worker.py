@@ -350,7 +350,7 @@ for _lk in ('links', 'topics', 'scripts'):
         b[_lk] = []
 
 _JOB_START_TS = time.time()
-_HANDOFF_AGE_SEC = 5 * 3600 + 20 * 60
+_HANDOFF_AGE_SEC = 4 * 3600 + 45 * 60
 _ckpt_db_src = os.path.join(os.getcwd(), 'checkpoint_restore', 'studio.db')
 if os.path.isfile(_ckpt_db_src):
     shutil.copy2(_ckpt_db_src, db.DB_PATH)
@@ -705,9 +705,9 @@ while True:
         break
     if (not all_finished) and (time.time() - _JOB_START_TS) >= _HANDOFF_AGE_SEC and int(job_meta.get('handoff_count') or 0) < 6 and drive_cfg.get('refresh_token') and drive_cfg.get('folder_id'):
         if not _HANDOFF_EVENT.is_set():
-            print('[AVS-CLOUD] 5h20m reached — requesting clean checkpoint handoff to fresh GitHub runner...', flush=True)
+            print('[AVS-CLOUD] 4h45m reached — requesting clean checkpoint handoff to fresh GitHub runner...', flush=True)
             _HANDOFF_EVENT.set()
-        if not _worker_th.is_alive():
+        if (not _worker_th.is_alive()) or (time.time() - _JOB_START_TS) >= (5 * 3600 + 40 * 60):
             try:
                 import zipfile as _zf_ck
                 push_status(vids, is_done=False)
