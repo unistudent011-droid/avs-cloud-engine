@@ -283,7 +283,7 @@ if not getattr(sitecustomize, '_PATCHED_DIALOGUE', False):
 
 # 2. Re-encrypt portable AVS_RAW secrets with Cloud Worker's native Windows DPAPI
 c = sqlite3.connect(db.DB_PATH)
-for tbl in ('agy_accounts', 'keys'):
+for tbl in ('agy_accounts', 'keys', 'muse_accounts'):
     try:
         for rid, sblob in c.execute(f'SELECT id, secret FROM {tbl}').fetchall():
             b_raw = bytes.fromhex(sblob) if isinstance(sblob, str) else bytes(sblob)
@@ -295,6 +295,16 @@ for tbl in ('agy_accounts', 'keys'):
                 c.execute(f'UPDATE {tbl} SET secret = ? WHERE id = ?', (sec.protect(plain), rid))
     except Exception as e:
         print(f'[AVS-CLOUD] Secret re-protect warn ({tbl}):', e, flush=True)
+for ptbl in ('muse_accounts', 'muse_proxy'):
+    try:
+        for rid, pblob in c.execute(f'SELECT id, proxy FROM {ptbl} WHERE proxy IS NOT NULL').fetchall():
+            b_raw = bytes.fromhex(pblob) if isinstance(pblob, str) else bytes(pblob)
+            if b_raw.startswith(b'AVS_RAW:'):
+                plain = b_raw[8:].decode('utf-8', 'replace')
+                if isinstance(plain, str) and plain:
+                    c.execute(f'UPDATE {ptbl} SET proxy = ? WHERE id = ?', (sec.protect(plain), rid))
+    except Exception as e:
+        print(f'[AVS-CLOUD] Proxy re-protect warn ({ptbl}):', e, flush=True)
 c.commit()
 c.close()
 
@@ -303,6 +313,11 @@ db.init()
 m.agy_accounts.init()
 m.keys.init()
 m.google.init()
+try:
+    if hasattr(m, 'muse_accounts'):
+        m.muse_accounts.init()
+except Exception:
+    pass
 s = db.get_settings()
 out_dir = os.path.join(os.getcwd(), 'output_videos')
 os.makedirs(out_dir, exist_ok=True)
@@ -350,7 +365,7 @@ for _lk in ('links', 'topics', 'scripts'):
         b[_lk] = []
 
 _JOB_START_TS = time.time()
-_HANDOFF_AGE_SEC = 4 * 3600 + 45 * 60
+_HANDOFF_AGE_SEC = 4 * 3600 + 15 * 60
 _ckpt_db_src = os.path.join(os.getcwd(), 'checkpoint_restore', 'studio.db')
 if os.path.isfile(_ckpt_db_src):
     shutil.copy2(_ckpt_db_src, db.DB_PATH)
@@ -705,9 +720,9 @@ while True:
         break
     if (not all_finished) and (time.time() - _JOB_START_TS) >= _HANDOFF_AGE_SEC and int(job_meta.get('handoff_count') or 0) < 6 and drive_cfg.get('refresh_token') and drive_cfg.get('folder_id'):
         if not _HANDOFF_EVENT.is_set():
-            print('[AVS-CLOUD] 4h45m reached — requesting clean checkpoint handoff to fresh GitHub runner...', flush=True)
+            print('[AVS-CLOUD] 4h15m reached — requesting clean checkpoint handoff to fresh GitHub runner...', flush=True)
             _HANDOFF_EVENT.set()
-        if (not _worker_th.is_alive()) or (time.time() - _JOB_START_TS) >= (5 * 3600 + 40 * 60):
+        if (not _worker_th.is_alive()) or (time.time() - _JOB_START_TS) >= (4 * 3600 + 40 * 60):
             try:
                 import zipfile as _zf_ck
                 push_status(vids, is_done=False)
